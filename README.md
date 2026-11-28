@@ -1,28 +1,16 @@
 # ReviewGuard
 
-ReviewGuard is a project I'm currently developing around online reviews, NLP and machine learning.
+ReviewGuard is a project I am building around online reviews, natural language processing and machine learning.
 
-The idea came from one of my MSc projects where I worked with a large Amazon reviews dataset. That project was mainly about sentiment analysis, but after spending time working with millions of reviews, I started becoming interested in a different question:
+The idea grew from my MSc Amazon review sentiment-analysis project. That work used 3.6 million training reviews and 400,000 test reviews. The first version focused on a straightforward question: is a review positive or negative?
 
-**Can we spot reviews that look unusual or suspicious, rather than only deciding whether they are positive or negative?**
+While going back through the project, I became interested in another problem. When people shop online, reviews can be repetitive, overly promotional, inconsistent with the star rating or posted in unusual patterns. ReviewGuard is my attempt to explore those signals without pretending that a model can definitively prove that an individual review is fake.
 
-That's what I'm trying to explore with ReviewGuard.
+The eventual goal is to let a user paste review text, upload a CSV, or enter a URL from a supported product/review page. ReviewGuard would analyse sentiment, similarity and other available patterns, then explain what it found.
 
----
+## Where the project started
 
-## How it started
-
-The original project was part of my MSc Artificial Intelligence and Data Science work.
-
-I was working with:
-
-- 3.6 million training reviews
-- 400,000 test reviews
-- roughly 4 million reviews overall
-
-Because of the size of the dataset, I used PySpark rather than trying to process everything as a normal small Pandas dataset.
-
-My original pipeline was roughly:
+The original PySpark workflow was:
 
 ```text
 Amazon reviews
@@ -42,387 +30,250 @@ Machine-learning model
 Sentiment prediction
 ```
 
-I tested three models:
+Original recorded results:
 
 | Model | Accuracy | ROC AUC |
 |---|---:|---:|
 | Linear SVC | 76.11% | 0.8373 |
 | Logistic Regression | 76.06% | 0.8377 |
-| Naive Bayes | 73.94% | — |
+| Naive Bayes | 73.94% | Not recorded |
 
-Linear SVC gave me the best recorded accuracy, although Logistic Regression had a slightly better ROC AUC.
+These results are the baseline. I will only replace them when I rerun the refactored pipeline on the same held-out test set.
 
-At that point the project was answering:
+## What I found when reviewing the old code
 
-> Is this review positive or negative?
+I am not uploading the coursework unchanged. The review identified several areas to correct:
 
-That was useful, but it made me think about how I personally use reviews.
+- The original experiment sampled only 5% of the 3.6 million training records.
+- `HashingTF` used 1,000 feature buckets, which is small for a corpus of this size.
+- IDF was fitted separately on the training and test samples.
+- `StringIndexer` was fitted separately on training and testing data.
+- Preprocessing and model training were spread across notebook cells instead of a reproducible pipeline.
+- Evaluation should consistently report accuracy, F1, precision, recall and ROC AUC.
 
-Before buying something online, I don't just look at the average rating. I normally read a few reviews and try to work out whether they actually sound believable.
-
-Sometimes you see reviews such as:
+The refactored implementation fits one Spark ML pipeline on training data only and reuses that fitted pipeline on unseen data.
 
 ```text
-"Amazing product. Highly recommended!"
-
-"Excellent product. Highly recommended!"
-
-"Fantastic product. Highly recommended!"
+Training data
+      ↓
+Fit tokenisation + TF-IDF + classifier
+      ↓
+One fitted Spark pipeline
+      ↓
+Transform held-out test data
 ```
 
-There might be absolutely nothing wrong with them.
+## What ReviewGuard should eventually do
 
-But if dozens of reviews use almost the same wording, arrive around the same time or don't match the rating given, I think that's worth looking at.
-
-That's how this project started moving beyond sentiment analysis.
-
----
-
-## What I want ReviewGuard to do
-
-The idea is fairly simple.
-
-Give ReviewGuard some reviews and let it look for patterns that a person might not notice when reading hundreds or thousands of them.
-
-Eventually I want a user to be able to:
+A user should be able to:
 
 - paste a review;
-- upload a CSV of reviews;
+- upload a CSV containing reviews;
 - enter a URL from a supported product/review page;
-- see the overall sentiment;
-- find reviews with very similar wording;
-- spot rating and text inconsistencies;
-- look for unusual review activity when dates are available;
-- understand why the system flagged something.
+- view sentiment results;
+- find exact and near-duplicate reviews;
+- compare written sentiment with the star rating;
+- inspect unusual review clusters and timing patterns where metadata is available;
+- see why something was flagged.
 
-I don't want ReviewGuard to say:
+The output will use careful wording:
 
-```text
-THIS REVIEW IS FAKE
-```
+- **Lower risk** — no strong suspicious pattern detected;
+- **Needs review** — some unusual signals detected;
+- **Higher risk** — several unusual signals detected.
 
-because a machine-learning model can't prove that from text alone.
-
-I'd rather return something like:
-
-```text
-Higher Risk
-
-Why?
-
-- similar wording appears in 12 other reviews
-- very little product-specific detail
-- unusually promotional language
-- part of a group of reviews posted within a short period
-```
-
-That gives the person using the system information they can actually judge for themselves.
-
----
+ReviewGuard should say that a review contains patterns worth investigating, not that it has proven a person wrote a fake review.
 
 ## URL analysis
 
-This is one of the parts I'm most interested in building.
-
-Instead of making somebody manually copy hundreds of reviews, I'd like them to eventually be able to paste a supported URL.
-
-For example:
+The URL feature will use an allowlist of supported websites and a separate adapter for each source.
 
 ```text
-Enter product/review URL:
-
-https://example.com/product/123
+Supported URL
+      ↓
+Validate scheme and hostname
+      ↓
+Reject private/local destinations
+      ↓
+Select website adapter
+      ↓
+Extract permitted review fields
+      ↓
+Normalise reviews
+      ↓
+Run analysis
 ```
 
-ReviewGuard would then roughly do this:
+The backend will not blindly fetch arbitrary URLs. This is important for platform rules and for reducing Server-Side Request Forgery (SSRF) risk.
+
+## Repository structure
 
 ```text
-URL
- ↓
-Validate it
- ↓
-Identify the website
- ↓
-Check whether I support that website
- ↓
-Use the correct review adapter
- ↓
-Extract the available reviews
- ↓
-Convert them into a common format
- ↓
-Run the analysis
- ↓
-Show the results
+.
+├── legacy/
+│   └── original_cn7030_coursework.ipynb
+├── src/
+│   ├── sentiment_pipeline.py
+│   ├── train_sentiment.py
+│   ├── review_features.py
+│   └── data_validation.py
+├── tests/
+│   ├── test_review_features.py
+│   └── test_data_validation.py
+├── docs/
+│   └── IMPROVEMENT_PLAN.md
+├── requirements.txt
+├── .gitignore
+└── README.md
 ```
 
-I don't plan to make the backend blindly visit any URL a user gives it.
+The original notebook is preserved under `legacy/` for project history. The active implementation lives under `src/`.
 
-Different sites structure reviews differently and have different access rules. There are also security problems with allowing a server to request arbitrary URLs.
+## Running the refactored sentiment pipeline
 
-So the plan is to support websites individually.
+The training and test CSV files are not stored in GitHub.
 
-Something like:
+Expected columns:
 
 ```text
-src/
-└── adapters/
-    ├── base_adapter.py
-    ├── site_a_adapter.py
-    └── site_b_adapter.py
+review_text
+class_index
 ```
 
-If I haven't built an adapter for a website yet, ReviewGuard should simply say that the site isn't supported.
+Install dependencies:
 
----
+```bash
+python -m venv .venv
 
-## What I want to analyse
+# Windows
+.venv\Scripts\activate
 
-### Similar reviews
+# macOS/Linux
+source .venv/bin/activate
 
-One of the first things I want to experiment with is similarity.
-
-For example:
-
-```text
-Review A:
-"Amazing product. Excellent quality. Highly recommended."
-
-Review B:
-"Amazing item. Excellent quality. Highly recommended."
+pip install -r requirements.txt
 ```
 
-Those two sentences are very similar.
+Run an experiment:
 
-That doesn't make them fake, but the similarity could become one feature in the overall analysis.
-
-I'm planning to experiment with:
-
-- TF-IDF cosine similarity
-- n-grams
-- sentence embeddings
-- semantic similarity
-
----
-
-### Rating vs written review
-
-Another interesting case is when the rating doesn't make sense compared with the actual text.
-
-For example:
-
-```text
-★★★★★
-
-"The product broke after two days
-and customer service was terrible."
+```bash
+python src/train_sentiment.py \
+  --train path/to/train.csv \
+  --test path/to/test.csv \
+  --model logistic \
+  --sample-fraction 0.10 \
+  --num-features 262144
 ```
 
-The words are negative but the rating is five stars.
+Start with a smaller fraction while checking the pipeline. Use the untouched 400,000-review test set only for controlled final comparisons.
 
-ReviewGuard should be able to flag cases like that.
+## Improvement experiments
 
----
+I plan to test changes one at a time so I can measure what actually helps:
 
-### Review language
+1. Reproduce the original baseline.
+2. Increase the TF feature space from 1,000 to 262,144.
+3. Train on 10%, 25%, 50% and 100% of the training set where resources allow.
+4. Tune Logistic Regression regularisation.
+5. Tune Linear SVC regularisation and iterations.
+6. Test review title plus review text.
+7. Explore word and character n-grams.
+8. Compare accuracy, F1, precision, recall, ROC AUC, runtime and memory.
 
-I also want to look at things such as:
+I will not claim better accuracy until the result has been measured against the same held-out test data.
 
-- repeated phrases
-- very generic language
-- excessive promotional wording
-- lexical diversity
-- review length
-- product-specific detail
-- excessive punctuation
-- extreme sentiment
+## Project checklist
 
-None of those should be enough on their own to classify a review.
+### Original project
 
-I'm more interested in what happens when several unusual signals appear together.
+- [x] Process 3.6 million training reviews with PySpark
+- [x] Evaluate on 400,000 test reviews
+- [x] Build TF-IDF text features
+- [x] Train Linear SVC
+- [x] Train Logistic Regression
+- [x] Train Naive Bayes
+- [x] Record the original model results
+- [x] Preserve the original MSc notebook under `legacy/`
 
----
+### Refactoring and error prevention
 
-### Timing
+- [x] Move preprocessing and training into reusable Python modules
+- [x] Fit IDF on training data only
+- [x] Reuse the fitted pipeline on test data
+- [x] Replace separate train/test label indexers with deterministic label mapping
+- [x] Validate required dataset columns
+- [x] Reject empty or invalid datasets before training
+- [x] Validate class labels before training
+- [x] Add command-line argument validation
+- [x] Add clear error messages and non-zero exit codes
+- [x] Add unit tests for transparent review features
+- [x] Add unit tests for dataset validation
+- [ ] Add Spark integration tests
+- [ ] Add logging to a timestamped experiment file
+- [ ] Save trained pipeline models and metadata
+- [ ] Add automated formatting and linting
+- [ ] Add GitHub Actions test workflow
 
-If I have timestamps, I'd also like to look at review activity over time.
+### Accuracy and model experiments
 
-For example:
+- [ ] Reproduce the original 76.11% Linear SVC baseline
+- [ ] Compare 1,000 vs 262,144 HashingTF features
+- [ ] Compare 5%, 10%, 25%, 50% and 100% training fractions
+- [ ] Tune Logistic Regression `regParam`
+- [ ] Tune Linear SVC `regParam` and `maxIter`
+- [ ] Test review title plus review text
+- [ ] Test word n-grams
+- [ ] Test character n-grams
+- [ ] Compare F1, precision, recall and ROC AUC
+- [ ] Record runtime and memory trade-offs
+- [ ] Publish a reproducible experiment table
 
-```text
-Normal:
-10–20 reviews per day
+### ReviewGuard authenticity work
 
-Then suddenly:
-400 reviews in two hours
-```
-
-That doesn't prove anything either, but it would definitely be worth highlighting.
-
----
-
-## Sentiment and authenticity are different problems
-
-This is something I want to be clear about.
-
-My original Amazon dataset gives me sentiment labels.
-
-Those labels help answer:
-
-```text
-Positive or negative?
-```
-
-They do not tell me:
-
-```text
-Genuine or deceptive?
-```
-
-So I can't simply take my original sentiment model and call it a fake-review detector.
-
-For the authenticity side of ReviewGuard, I need a separate dataset with appropriate labels and a separate model.
-
-The system will eventually look more like:
-
-```text
-                  Review
-                    |
-          +---------+---------+
-          |                   |
-          v                   v
-     Sentiment            Authenticity
-       model                 model
-          |                   |
-          v                   v
- Positive/Negative       Risk signals
-          |                   |
-          +---------+---------+
-                    |
-                    v
-                Report
-```
-
----
-
-## URL security
-
-Because I'm planning to accept URLs, I also need to think about security.
-
-I don't want somebody to be able to give the backend something like:
-
-```text
-http://localhost
-```
-
-or:
-
-```text
-http://127.0.0.1
-```
-
-and make my server request internal resources.
-
-So URL validation will need to check things such as:
-
-- HTTP/HTTPS only
-- valid hostname
-- supported domain
-- private/local IP ranges
-- redirects
-- unsupported protocols
-
-This is one of the reasons I'm using a supported-site approach instead of trying to support every website from day one.
-
----
-
-## What I've already used
-
-From the original project:
-
-- Python
-- PySpark
-- Apache Spark ML
-- Pandas
-- NLP
-- HashingTF
-- TF-IDF
-- Linear SVC
-- Logistic Regression
-- Naive Bayes
-- Scikit-learn
-- Jupyter Notebook
-- Git
-- GitHub
-
-## What I'm planning to add
-
-As ReviewGuard develops, I want to explore:
-
-- FastAPI
-- REST APIs
-- sentence transformers
-- semantic similarity
-- anomaly detection
-- automated testing
-- website-specific adapters
-- a web interface
-
-I'm keeping these separate because I don't want to say I've implemented something until I've actually built it.
-
----
-
-## Current direction
-
-Right now my priorities are:
-
-- [x] Complete the original Amazon sentiment-analysis project
-- [x] Process the large Amazon review dataset with PySpark
-- [x] Compare multiple models
-- [ ] Clean and refactor the original notebook
-- [ ] Improve the training/testing pipeline
 - [ ] Find a suitable labelled deceptive-review dataset
-- [ ] Build a simple authenticity baseline
-- [ ] Add duplicate/similar review detection
-- [ ] Add rating/text consistency checks
-- [ ] Build URL validation
-- [ ] Build the first website adapter
-- [ ] Create a FastAPI backend
+- [ ] Document dataset provenance and limitations
+- [ ] Establish an interpretable authenticity baseline
+- [ ] Add exact duplicate detection
+- [ ] Add TF-IDF cosine similarity
+- [ ] Add rating-versus-text consistency features
+- [ ] Add lexical and promotional-language features
+- [ ] Explore sentence embeddings
+- [ ] Explore review clustering and anomaly detection
+- [ ] Produce lower-risk / needs-review / higher-risk outputs
+- [ ] Explain which signals influenced each result
+
+### Application and URL support
+
+- [ ] Build FastAPI backend
+- [ ] Add single-review input
 - [ ] Add CSV upload
-- [ ] Build the web interface
-- [ ] Create an explainable ReviewGuard dashboard
+- [ ] Validate URL scheme and hostname
+- [ ] Block private, loopback and link-local addresses
+- [ ] Add supported-domain allowlist
+- [ ] Add safe redirect validation
+- [ ] Build the first website-specific adapter
+- [ ] Normalise extracted reviews into one internal schema
+- [ ] Build the ReviewGuard dashboard
+- [ ] Add user-friendly errors for unsupported websites
+- [ ] Add browser-extension proof of concept
 
----
+## Current limitations
 
-## Why I'm continuing with it
+- The current implemented model is a sentiment classifier, not an authenticity classifier.
+- Sentiment labels cannot be reused as genuine/fake labels.
+- Models may identify suspicious patterns but cannot prove fraud.
+- URL support will be limited to deliberately supported sources.
+- The raw Amazon dataset is not included in this repository.
 
-The original sentiment project was useful for learning about big data, NLP and machine learning.
+## Why I am continuing with it
 
-But I don't want to leave it as coursework sitting in a notebook.
+I do not want the original work to remain as coursework in one notebook. ReviewGuard gives me a reason to improve the ML pipeline and build the parts around it: modular code, validation, tests, APIs, URL security, explainable outputs and a usable interface.
 
-I'm using ReviewGuard as a way to push the same idea further and learn more about building an actual application around a machine-learning model.
-
-That means thinking about things I didn't really have to deal with in the original coursework:
-
-- how to structure a larger Python codebase;
-- how an API should work;
-- how to validate user input;
-- how to safely handle URLs;
-- how to test individual components;
-- how to deal with failures;
-- how to explain a model's result;
-- and most importantly, whether the final product is actually useful to the person using it.
-
-The project is still in development, and I'm expecting the design to change as I build and test each part.
-
-That's part of the reason I'm putting it on GitHub rather than waiting until everything is finished.
-
----
+The repository will change as I run experiments and replace assumptions with measured results.
 
 ## Author
 
-**Naveen Pilla**
-
+**Naveen Pilla**  
 Graduate Software Engineer & AI Engineer
 
 - [GitHub](https://github.com/Naveen62444)
